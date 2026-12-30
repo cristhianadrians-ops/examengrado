@@ -140,13 +140,20 @@
             class="w-full bg-slate-50 text-slate-900 text-sm px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0b2545]"
           />
         </div>
-        <div class="flex items-end">
+        <div class="flex items-end gap-2">
           <button
             id="btn-recover-exam"
             type="button"
-            class="w-full bg-[#eef4fb] hover:bg-blue-100 text-[#0b2545] border border-blue-300 text-xs sm:text-sm font-extrabold px-3 py-2.5 rounded-xl transition cursor-pointer"
+            class="flex-1 bg-[#eef4fb] hover:bg-blue-100 text-[#0b2545] border border-blue-300 text-xs sm:text-sm font-extrabold px-3 py-2.5 rounded-xl transition cursor-pointer"
           >
-            Recuperar / Vincular
+            Recuperar
+          </button>
+          <button
+            id="btn-new-student"
+            type="button"
+            class="flex-1 bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-extrabold px-3 py-2.5 rounded-xl transition cursor-pointer"
+          >
+            Nuevo estudiante
           </button>
         </div>
       </div>
@@ -683,26 +690,65 @@
         return Promise.resolve({ ok: false, debounced: true });
       }
 
-      async function recoverProgress(showFeedback) {
-        const info = getStudentInfo();
-        let cedula = info.cedula;
-        let paralelo = info.paralelo;
+      function resetForNewStudent(showMsg) {
+        if (timerInterval) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+        }
+        isSubmitted = false;
+        Object.keys(userAnswers).forEach((k) => delete userAnswers[k]);
+        currentIndex = 0;
+        expiresAt = Date.now() + TOTAL_SECONDS * 1000;
+        remainingSeconds = TOTAL_SECONDS;
 
-        if (!cedula) {
-          const lastRaw = localStorage.getItem(LAST_SESSION_KEY);
-          if (!lastRaw) return;
-          const last = JSON.parse(lastRaw);
-          cedula = last.cedula;
-          paralelo = last.paralelo || "general";
-          if (cedula && cedula !== "sin_id") {
-            document.getElementById("student-id").value = cedula;
-          }
-          if (paralelo && paralelo !== "general") {
-            document.getElementById("student-parallel").value = paralelo;
-          }
+        document.getElementById("student-name").disabled = false;
+        document.getElementById("student-id").disabled = false;
+        document.getElementById("student-parallel").disabled = false;
+        document.getElementById("student-name").value = "";
+        document.getElementById("student-id").value = "";
+        document.getElementById("student-parallel").value = "";
+
+        const btnOpen = document.getElementById("btn-open-confirm");
+        btnOpen.disabled = false;
+        btnOpen.classList.remove("opacity-60", "cursor-not-allowed");
+
+        const btnSave = document.getElementById("btn-save-results");
+        if (btnSave) {
+          btnSave.disabled = false;
+          btnSave.textContent = "GUARDAR RESULTADOS";
         }
 
-        if (!cedula || typeof window.recuperarExamen !== "function") return;
+        document.getElementById("timeout-banner").classList.add("hidden");
+        document.getElementById("results-panel").classList.add("hidden");
+        document.getElementById("timer-box").className =
+          "bg-white text-[#0b2545] border border-blue-200 rounded-xl px-3.5 py-1.5 text-center";
+
+        setSyncStatus("Listo (Nuevo)", "warn");
+        updateCounters();
+        renderSingleQuestion();
+        renderGrid();
+        startTimer();
+        if (showMsg) {
+          showToast("Pantalla lista para un nuevo estudiante.", false);
+        }
+      }
+
+      async function recoverProgress(showFeedback) {
+        const info = getStudentInfo();
+        const cedula = info.cedula;
+        const paralelo = info.paralelo;
+
+        if (!cedula) {
+          if (showFeedback) {
+            showToast("Escribe la cédula / ID del estudiante para recuperar su intento.", true);
+          }
+          return;
+        }
+
+        if (typeof window.recuperarExamen !== "function") {
+          if (showFeedback) showToast("Aún conectando con Firebase...", true);
+          return;
+        }
 
         const saved = await window.recuperarExamen(cedula, paralelo || "general");
         if (!saved) {
@@ -737,6 +783,9 @@
 
         if (saved.finalizado && !isSubmitted) {
           submitExam(saved.motivoCierre || "manual", true);
+          if (showFeedback) {
+            showToast("Este intento ya estaba finalizado. Usa «Nuevo estudiante» para otro alumno.", false);
+          }
         }
       }
 
@@ -1166,6 +1215,7 @@
       });
 
       document.getElementById("btn-recover-exam").addEventListener("click", () => recoverProgress(true));
+      document.getElementById("btn-new-student").addEventListener("click", () => resetForNewStudent(true));
       document.getElementById("btn-open-confirm").addEventListener("click", openConfirmModal);
       document.getElementById("btn-cancel-confirm").addEventListener("click", closeConfirmModal);
       document.getElementById("btn-confirm-submit").addEventListener("click", () => {
@@ -1201,15 +1251,15 @@
       });
 
       window.addEventListener("firebase-examen-listo", () => {
-        recoverProgress(false);
+        const currentId = getStudentInfo().cedula;
+        if (currentId) recoverProgress(false);
       });
 
-      // Renderizado inmediato al abrir
+      // Renderizado inmediato al abrir (siempre limpio para el siguiente estudiante)
       renderSingleQuestion();
       renderGrid();
       updateCounters();
       startTimer();
-      recoverProgress(false);
     })();
   </script>
 </body>
