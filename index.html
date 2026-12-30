@@ -152,8 +152,9 @@
             id="btn-new-student"
             type="button"
             class="flex-1 bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-extrabold px-3 py-2.5 rounded-xl transition cursor-pointer"
+            title="Inicia un intento nuevo sin bloquearse por el anterior"
           >
-            Nuevo estudiante
+            Nuevo intento
           </button>
         </div>
       </div>
@@ -371,14 +372,15 @@
     const app = initializeApp(firebaseConfig);
     const db = getFirestore(app);
 
-    function getIntentoId(cedula, paralelo = "general") {
+    function getIntentoId(cedula, paralelo = "general", intentoNum = 1) {
       const cleanId = String(cedula || "sin_id").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
       const cleanPar = String(paralelo || "general").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
-      return `09H03844_${cleanPar}_${cleanId}`;
+      const cleanInt = Math.max(1, Number(intentoNum) || 1);
+      return `09H03844_${cleanPar}_${cleanId}_int${cleanInt}`;
     }
 
     window.guardarExamenEnNube = async function (datos) {
-      const intentoId = getIntentoId(datos.cedula, datos.paralelo);
+      const intentoId = getIntentoId(datos.cedula, datos.paralelo, datos.intentoNum);
       localStorage.setItem(`backup_rocafuerte_${intentoId}`, JSON.stringify(datos));
 
       if (!navigator.onLine) {
@@ -402,8 +404,8 @@
       }
     };
 
-    window.recuperarExamen = async function (cedula, paralelo = "general") {
-      const intentoId = getIntentoId(cedula, paralelo);
+    window.recuperarExamen = async function (cedula, paralelo = "general", intentoNum = 1) {
+      const intentoId = getIntentoId(cedula, paralelo, intentoNum);
       const localRaw = localStorage.getItem(`backup_rocafuerte_${intentoId}`);
       const localData = localRaw ? JSON.parse(localRaw) : null;
 
@@ -586,6 +588,7 @@
 
       const userAnswers = {};
       let currentIndex = 0;
+      let attemptNumber = 1;
       let expiresAt = Date.now() + TOTAL_SECONDS * 1000;
       let remainingSeconds = TOTAL_SECONDS;
       let timerInterval = null;
@@ -643,6 +646,7 @@
           nombre: info.nombre || "No especificado",
           cedula: info.cedula || "sin_id",
           paralelo: info.paralelo || "general",
+          intentoNum: attemptNumber,
           indiceActual: currentIndex,
           respuestas: { ...userAnswers },
           expiresAt,
@@ -661,7 +665,7 @@
           JSON.stringify({ cedula: payload.cedula, paralelo: payload.paralelo, expiresAt })
         );
         localStorage.setItem(
-          `backup_rocafuerte_09H03844_${payload.paralelo}_${payload.cedula}`,
+          `backup_rocafuerte_09H03844_${payload.paralelo}_${payload.cedula}_int${attemptNumber}`,
           JSON.stringify(payload)
         );
 
@@ -695,11 +699,15 @@
           clearInterval(timerInterval);
           timerInterval = null;
         }
+        attemptNumber += 1;
         isSubmitted = false;
         Object.keys(userAnswers).forEach((k) => delete userAnswers[k]);
         currentIndex = 0;
         expiresAt = Date.now() + TOTAL_SECONDS * 1000;
         remainingSeconds = TOTAL_SECONDS;
+        try {
+          localStorage.removeItem(LAST_SESSION_KEY);
+        } catch (_e) {}
 
         document.getElementById("student-name").disabled = false;
         document.getElementById("student-id").disabled = false;
@@ -750,7 +758,7 @@
           return;
         }
 
-        const saved = await window.recuperarExamen(cedula, paralelo || "general");
+        const saved = await window.recuperarExamen(cedula, paralelo || "general", attemptNumber);
         if (!saved) {
           if (showFeedback) showToast("No se encontró un intento previo para esa cédula.", false);
           return;
