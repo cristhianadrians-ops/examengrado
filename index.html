@@ -943,5 +943,79 @@
       startTimer();
     })();
   </script>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+  import {
+    getFirestore,
+    doc,
+    getDoc,
+    setDoc,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBognbvQ4lobEBjsdm53Vq9h9vyETjEZWk",
+    authDomain: "examendegrado-fbdc2.firebaseapp.com",
+    projectId: "examendegrado-fbdc2",
+    storageBucket: "examendegrado-fbdc2.firebasestorage.app",
+    messagingSenderId: "1075029232029",
+    appId: "1:1075029232029:web:ba6a22e2be2dedf6708774"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  function getIntentoId(cedula, paralelo = "general") {
+    const cleanId = String(cedula || "sin_id").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+    const cleanPar = String(paralelo || "general").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `09H03844_${cleanPar}_${cleanId}`;
+  }
+
+  window.guardarExamenEnNube = async function (datos) {
+    const intentoId = getIntentoId(datos.cedula, datos.paralelo);
+    localStorage.setItem(`backup_rocafuerte_${intentoId}`, JSON.stringify(datos));
+
+    if (!navigator.onLine) {
+      return { ok: false, offline: true };
+    }
+
+    try {
+      await setDoc(
+        doc(db, "intentos_examen", intentoId),
+        {
+          ...datos,
+          codigoAmie: "09H03844",
+          actualizadoEn: serverTimestamp()
+        },
+        { merge: true }
+      );
+      return { ok: true };
+    } catch (err) {
+      console.error("Error guardando en Firestore:", err);
+      return { ok: false, error: err };
+    }
+  };
+
+  window.recuperarExamen = async function (cedula, paralelo = "general") {
+    const intentoId = getIntentoId(cedula, paralelo);
+    const localRaw = localStorage.getItem(`backup_rocafuerte_${intentoId}`);
+    const localData = localRaw ? JSON.parse(localRaw) : null;
+
+    if (!navigator.onLine) return localData;
+
+    try {
+      const snap = await getDoc(doc(db, "intentos_examen", intentoId));
+      if (!snap.exists()) return localData;
+      const nubeData = snap.data();
+
+      const localCount = Object.keys(localData?.respuestas || {}).length;
+      const nubeCount = Object.keys(nubeData?.respuestas || {}).length;
+      return localCount > nubeCount ? localData : nubeData;
+    } catch (err) {
+      console.error("Error leyendo Firestore:", err);
+      return localData;
+    }
+  };
+</script>
 </body>
 </html>
