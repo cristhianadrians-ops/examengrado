@@ -56,6 +56,11 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div id="sync-badge" class="bg-[#133b6b] border border-blue-400/30 rounded-xl px-3 py-1.5 text-center">
+          <span class="block text-[10px] uppercase tracking-wider font-semibold text-blue-200">Respaldo</span>
+          <span id="sync-status" class="text-xs sm:text-sm font-bold text-amber-300">Pendiente</span>
+        </div>
+
         <div class="bg-[#133b6b] border border-blue-400/30 rounded-xl px-3 py-1.5 text-center">
           <span class="block text-[10px] uppercase tracking-wider font-semibold text-blue-200">Respondidas</span>
           <span id="answered-counter" class="text-sm sm:text-base font-bold text-white">0 / 100</span>
@@ -101,7 +106,7 @@
       </div>
 
       <!-- Campos del estudiante -->
-      <div class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
+      <div class="mt-4 grid grid-cols-1 sm:grid-cols-4 gap-3 no-print">
         <div>
           <label for="student-name" class="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
             Nombre
@@ -134,6 +139,15 @@
             placeholder="Ej. 3.º BGU 'A'"
             class="w-full bg-slate-50 text-slate-900 text-sm px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0b2545]"
           />
+        </div>
+        <div class="flex items-end">
+          <button
+            id="btn-recover-exam"
+            type="button"
+            class="w-full bg-[#eef4fb] hover:bg-blue-100 text-[#0b2545] border border-blue-300 text-xs sm:text-sm font-extrabold px-3 py-2.5 rounded-xl transition cursor-pointer"
+          >
+            Recuperar / Vincular
+          </button>
         </div>
       </div>
 
@@ -245,6 +259,13 @@
 
           <div class="flex flex-wrap items-center gap-3 no-print">
             <button
+              id="btn-save-results"
+              type="button"
+              class="bg-amber-400 hover:bg-amber-300 text-[#0b2545] font-extrabold px-4 py-2.5 rounded-xl transition cursor-pointer"
+            >
+              GUARDAR RESULTADOS
+            </button>
+            <button
               id="btn-print-results"
               type="button"
               class="bg-[#0b2545] hover:bg-[#133b6b] text-white font-bold px-4 py-2.5 rounded-xl transition cursor-pointer"
@@ -320,12 +341,91 @@
     </div>
   </div>
 
+  <!-- Módulo Firebase (debe ir antes del script principal para exponer las funciones globales) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBognbvQ4lobEBjsdm53Vq9h9vyETjEZWk",
+      authDomain: "examendegrado-fbdc2.firebaseapp.com",
+      projectId: "examendegrado-fbdc2",
+      storageBucket: "examendegrado-fbdc2.firebasestorage.app",
+      messagingSenderId: "1075029232029",
+      appId: "1:1075029232029:web:ba6a22e2be2dedf6708774"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    function getIntentoId(cedula, paralelo = "general") {
+      const cleanId = String(cedula || "sin_id").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+      const cleanPar = String(paralelo || "general").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+      return `09H03844_${cleanPar}_${cleanId}`;
+    }
+
+    window.guardarExamenEnNube = async function (datos) {
+      const intentoId = getIntentoId(datos.cedula, datos.paralelo);
+      localStorage.setItem(`backup_rocafuerte_${intentoId}`, JSON.stringify(datos));
+
+      if (!navigator.onLine) {
+        return { ok: false, offline: true };
+      }
+
+      try {
+        await setDoc(
+          doc(db, "intentos_examen", intentoId),
+          {
+            ...datos,
+            codigoAmie: "09H03844",
+            actualizadoEn: serverTimestamp()
+          },
+          { merge: true }
+        );
+        return { ok: true };
+      } catch (err) {
+        console.error("Error guardando en Firestore:", err);
+        return { ok: false, error: err };
+      }
+    };
+
+    window.recuperarExamen = async function (cedula, paralelo = "general") {
+      const intentoId = getIntentoId(cedula, paralelo);
+      const localRaw = localStorage.getItem(`backup_rocafuerte_${intentoId}`);
+      const localData = localRaw ? JSON.parse(localRaw) : null;
+
+      if (!navigator.onLine) return localData;
+
+      try {
+        const snap = await getDoc(doc(db, "intentos_examen", intentoId));
+        if (!snap.exists()) return localData;
+        const nubeData = snap.data();
+
+        const localCount = Object.keys(localData?.respuestas || {}).length;
+        const nubeCount = Object.keys(nubeData?.respuestas || {}).length;
+        return localCount > nubeCount ? localData : nubeData;
+      } catch (err) {
+        console.error("Error leyendo Firestore:", err);
+        return localData;
+      }
+    };
+
+    window.dispatchEvent(new Event("firebase-examen-listo"));
+  </script>
+
   <script>
     (function () {
       "use strict";
 
       const TOTAL_SECONDS = 2 * 60 * 60; // 2 horas exactas
       const LETTERS = ["A", "B", "C", "D"];
+      const LAST_SESSION_KEY = "rocafuerte_ultima_sesion_09H03844";
 
       // 100 preguntas exactas: 20 por asignatura (sin figuras abstractas)
       const SUBJECTS = [
@@ -461,7 +561,6 @@
         }
       ];
 
-      // Aplanar las 100 preguntas
       const ALL_QUESTIONS = [];
       let globalCounter = 1;
       SUBJECTS.forEach((subj) => {
@@ -480,9 +579,31 @@
 
       const userAnswers = {};
       let currentIndex = 0;
+      let expiresAt = Date.now() + TOTAL_SECONDS * 1000;
       let remainingSeconds = TOTAL_SECONDS;
       let timerInterval = null;
       let isSubmitted = false;
+      let saveDebounce = null;
+
+      function getStudentInfo() {
+        return {
+          nombre: (document.getElementById("student-name").value || "").trim(),
+          cedula: (document.getElementById("student-id").value || "").trim(),
+          paralelo: (document.getElementById("student-parallel").value || "").trim()
+        };
+      }
+
+      function setSyncStatus(text, tone) {
+        const el = document.getElementById("sync-status");
+        el.textContent = text;
+        el.className = "text-xs sm:text-sm font-bold " + (
+          tone === "ok"
+            ? "text-emerald-300"
+            : tone === "err"
+              ? "text-rose-300"
+              : "text-amber-300"
+        );
+      }
 
       function formatHMS(totalSec) {
         const safe = Math.max(0, totalSec);
@@ -506,6 +627,117 @@
       function updateCounters() {
         const answered = Object.keys(userAnswers).length;
         document.getElementById("answered-counter").textContent = `${answered} / ${ALL_QUESTIONS.length}`;
+      }
+
+      function buildPayload(reason) {
+        const info = getStudentInfo();
+        const res = calculateResults();
+        return {
+          nombre: info.nombre || "No especificado",
+          cedula: info.cedula || "sin_id",
+          paralelo: info.paralelo || "general",
+          indiceActual: currentIndex,
+          respuestas: { ...userAnswers },
+          expiresAt,
+          finalizado: isSubmitted,
+          motivoCierre: reason || null,
+          puntaje: res.totalCorrect,
+          nota10: Number(res.grade10),
+          respondidas: res.totalAnswered
+        };
+      }
+
+      function persistProgress(reason, immediate) {
+        const payload = buildPayload(reason);
+        localStorage.setItem(
+          LAST_SESSION_KEY,
+          JSON.stringify({ cedula: payload.cedula, paralelo: payload.paralelo, expiresAt })
+        );
+        localStorage.setItem(
+          `backup_rocafuerte_09H03844_${payload.paralelo}_${payload.cedula}`,
+          JSON.stringify(payload)
+        );
+
+        const runSave = async () => {
+          if (typeof window.guardarExamenEnNube !== "function") {
+            setSyncStatus("Local ✓", "warn");
+            return { ok: false, localOnly: true };
+          }
+          setSyncStatus("Guardando...", "warn");
+          const out = await window.guardarExamenEnNube(payload);
+          if (out?.ok) {
+            setSyncStatus("Nube ✓", "ok");
+          } else if (out?.offline) {
+            setSyncStatus("Sin red (Local)", "warn");
+          } else {
+            setSyncStatus("Local (Error)", "err");
+          }
+          return out;
+        };
+
+        clearTimeout(saveDebounce);
+        if (immediate) {
+          return runSave();
+        }
+        saveDebounce = setTimeout(() => { runSave(); }, 250);
+        return Promise.resolve({ ok: false, debounced: true });
+      }
+
+      async function recoverProgress(showFeedback) {
+        const info = getStudentInfo();
+        let cedula = info.cedula;
+        let paralelo = info.paralelo;
+
+        if (!cedula) {
+          const lastRaw = localStorage.getItem(LAST_SESSION_KEY);
+          if (!lastRaw) return;
+          const last = JSON.parse(lastRaw);
+          cedula = last.cedula;
+          paralelo = last.paralelo || "general";
+          if (cedula && cedula !== "sin_id") {
+            document.getElementById("student-id").value = cedula;
+          }
+          if (paralelo && paralelo !== "general") {
+            document.getElementById("student-parallel").value = paralelo;
+          }
+        }
+
+        if (!cedula || typeof window.recuperarExamen !== "function") return;
+
+        const saved = await window.recuperarExamen(cedula, paralelo || "general");
+        if (!saved) {
+          if (showFeedback) showToast("No se encontró un intento previo para esa cédula.", false);
+          return;
+        }
+
+        if (saved.nombre && saved.nombre !== "No especificado" && !document.getElementById("student-name").value) {
+          document.getElementById("student-name").value = saved.nombre;
+        }
+        if (saved.paralelo && saved.paralelo !== "general" && !document.getElementById("student-parallel").value) {
+          document.getElementById("student-parallel").value = saved.paralelo;
+        }
+
+        Object.keys(userAnswers).forEach((k) => delete userAnswers[k]);
+        Object.assign(userAnswers, saved.respuestas || {});
+        currentIndex = Math.min(Math.max(0, Number(saved.indiceActual) || 0), ALL_QUESTIONS.length - 1);
+
+        if (typeof saved.expiresAt === "number" && saved.expiresAt > 0) {
+          expiresAt = saved.expiresAt;
+          remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+        }
+
+        updateCounters();
+        renderSingleQuestion();
+        renderGrid();
+        setSyncStatus("Recuperado ✓", "ok");
+
+        if (showFeedback) {
+          showToast(`Recuperadas ${Object.keys(userAnswers).length} respuestas.`, false);
+        }
+
+        if (saved.finalizado && !isSubmitted) {
+          submitExam(saved.motivoCierre || "manual", true);
+        }
       }
 
       function renderGrid() {
@@ -538,6 +770,7 @@
             currentIndex = idx;
             renderSingleQuestion();
             renderGrid();
+            persistProgress(null, false);
           });
           grid.appendChild(btn);
         });
@@ -605,6 +838,7 @@
               updateCounters();
               renderSingleQuestion();
               renderGrid();
+              persistProgress(null, true);
             });
           }
 
@@ -694,7 +928,6 @@
           ctx.fillStyle = "#f8fafc";
           ctx.fillRect(0, 0, width, totalHeight);
 
-          // Encabezado institucional
           ctx.fillStyle = "#0b2545";
           ctx.fillRect(pad, pad, innerW, 136);
           ctx.fillStyle = "#93c5fd";
@@ -706,7 +939,6 @@
           ctx.font = "800 18px Inter, system-ui, sans-serif";
           ctx.fillText("EXAMEN DE GRADO — HOJA COMPLETA DE RESULTADOS", pad + 24, pad + 112);
 
-          // Datos del estudiante y puntaje
           const boxY = pad + 152;
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(pad, boxY, innerW, 152);
@@ -739,7 +971,6 @@
             ctx.lineWidth = 2;
             ctx.strokeRect(pad, y, innerW, item.h);
 
-            // Etiqueta CORRECTA / INCORRECTA
             ctx.fillStyle = item.isCorrect ? "#059669" : "#e11d48";
             ctx.fillRect(pad + innerW - 148, y + 12, 134, 28);
             ctx.fillStyle = "#ffffff";
@@ -780,7 +1011,7 @@
         }
       }
 
-      function submitExam(reason) {
+      function submitExam(reason, skipPersist) {
         if (isSubmitted) return;
         isSubmitted = true;
 
@@ -867,6 +1098,10 @@
         renderSingleQuestion();
         renderGrid();
 
+        if (!skipPersist) {
+          persistProgress(reason, true);
+        }
+
         const panel = document.getElementById("results-panel");
         panel.classList.remove("hidden");
         panel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -875,10 +1110,11 @@
       function startTimer() {
         const display = document.getElementById("timer-display");
         const box = document.getElementById("timer-box");
+        remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
         display.textContent = formatHMS(remainingSeconds);
 
         timerInterval = setInterval(() => {
-          remainingSeconds -= 1;
+          remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
           display.textContent = formatHMS(remainingSeconds);
 
           if (remainingSeconds <= 300 && remainingSeconds > 0) {
@@ -887,7 +1123,7 @@
 
           if (remainingSeconds <= 0) {
             display.textContent = "00:00:00";
-            submitExam("timeout");
+            submitExam("timeout", false);
           }
         }, 1000);
       }
@@ -916,6 +1152,7 @@
           currentIndex--;
           renderSingleQuestion();
           renderGrid();
+          persistProgress(null, false);
         }
       });
 
@@ -924,98 +1161,56 @@
           currentIndex++;
           renderSingleQuestion();
           renderGrid();
+          persistProgress(null, false);
         }
       });
 
+      document.getElementById("btn-recover-exam").addEventListener("click", () => recoverProgress(true));
       document.getElementById("btn-open-confirm").addEventListener("click", openConfirmModal);
       document.getElementById("btn-cancel-confirm").addEventListener("click", closeConfirmModal);
       document.getElementById("btn-confirm-submit").addEventListener("click", () => {
         closeConfirmModal();
-        submitExam("manual");
+        submitExam("manual", false);
       });
+
+      const btnSaveResults = document.getElementById("btn-save-results");
+      if (btnSaveResults) {
+        btnSaveResults.addEventListener("click", async () => {
+          btnSaveResults.disabled = true;
+          btnSaveResults.textContent = "GUARDANDO...";
+          const out = await persistProgress("manual-save", true);
+          if (out?.ok) {
+            btnSaveResults.textContent = "GUARDADO ✓";
+            showToast("Resultados guardados en la nube y en este equipo.", false);
+          } else if (out?.offline) {
+            btnSaveResults.textContent = "REINTENTAR GUARDAR";
+            showToast("Sin conexión a la nube: quedó respaldado en este equipo.", true);
+          } else {
+            btnSaveResults.textContent = "RESPALDO LOCAL ✓";
+            showToast("Guardado en el navegador (localStorage).", false);
+          }
+          btnSaveResults.disabled = false;
+        });
+      }
+
       document.getElementById("btn-print-results").addEventListener("click", () => window.print());
       document.getElementById("btn-save-png").addEventListener("click", exportFullSheetPng);
+
+      ["student-name", "student-id", "student-parallel"].forEach((id) => {
+        document.getElementById(id).addEventListener("change", () => persistProgress(null, true));
+      });
+
+      window.addEventListener("firebase-examen-listo", () => {
+        recoverProgress(false);
+      });
 
       // Renderizado inmediato al abrir
       renderSingleQuestion();
       renderGrid();
       updateCounters();
       startTimer();
+      recoverProgress(false);
     })();
   </script>
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-  import {
-    getFirestore,
-    doc,
-    getDoc,
-    setDoc,
-    serverTimestamp
-  } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
-
-  const firebaseConfig = {
-    apiKey: "AIzaSyBognbvQ4lobEBjsdm53Vq9h9vyETjEZWk",
-    authDomain: "examendegrado-fbdc2.firebaseapp.com",
-    projectId: "examendegrado-fbdc2",
-    storageBucket: "examendegrado-fbdc2.firebasestorage.app",
-    messagingSenderId: "1075029232029",
-    appId: "1:1075029232029:web:ba6a22e2be2dedf6708774"
-  };
-
-  const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
-
-  function getIntentoId(cedula, paralelo = "general") {
-    const cleanId = String(cedula || "sin_id").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
-    const cleanPar = String(paralelo || "general").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
-    return `09H03844_${cleanPar}_${cleanId}`;
-  }
-
-  window.guardarExamenEnNube = async function (datos) {
-    const intentoId = getIntentoId(datos.cedula, datos.paralelo);
-    localStorage.setItem(`backup_rocafuerte_${intentoId}`, JSON.stringify(datos));
-
-    if (!navigator.onLine) {
-      return { ok: false, offline: true };
-    }
-
-    try {
-      await setDoc(
-        doc(db, "intentos_examen", intentoId),
-        {
-          ...datos,
-          codigoAmie: "09H03844",
-          actualizadoEn: serverTimestamp()
-        },
-        { merge: true }
-      );
-      return { ok: true };
-    } catch (err) {
-      console.error("Error guardando en Firestore:", err);
-      return { ok: false, error: err };
-    }
-  };
-
-  window.recuperarExamen = async function (cedula, paralelo = "general") {
-    const intentoId = getIntentoId(cedula, paralelo);
-    const localRaw = localStorage.getItem(`backup_rocafuerte_${intentoId}`);
-    const localData = localRaw ? JSON.parse(localRaw) : null;
-
-    if (!navigator.onLine) return localData;
-
-    try {
-      const snap = await getDoc(doc(db, "intentos_examen", intentoId));
-      if (!snap.exists()) return localData;
-      const nubeData = snap.data();
-
-      const localCount = Object.keys(localData?.respuestas || {}).length;
-      const nubeCount = Object.keys(nubeData?.respuestas || {}).length;
-      return localCount > nubeCount ? localData : nubeData;
-    } catch (err) {
-      console.error("Error leyendo Firestore:", err);
-      return localData;
-    }
-  };
-</script>
 </body>
 </html>
